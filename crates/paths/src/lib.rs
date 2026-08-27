@@ -193,12 +193,14 @@ fn normalize_path_value(value: OsString) -> Option<PathBuf> {
         return None;
     }
     match value.to_str() {
-        Some(value) => {
-            let value = value.trim();
-            (!value.is_empty()).then(|| PathBuf::from(value))
-        }
+        Some(value) => normalized_unicode_path(value),
         None => Some(PathBuf::from(value)),
     }
+}
+
+fn normalized_unicode_path(value: &str) -> Option<PathBuf> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| PathBuf::from(value))
 }
 
 #[cfg(test)]
@@ -213,6 +215,14 @@ mod tests {
         );
         assert_eq!(normalize_path_value(OsString::from(" \t\n ")), None);
         assert_eq!(normalize_path_value(OsString::new()), None);
+    }
+
+    #[test]
+    fn normalized_unicode_paths_preserve_internal_whitespace() {
+        assert_eq!(
+            normalized_unicode_path("  /tmp/code whale/config.toml  "),
+            Some(PathBuf::from("/tmp/code whale/config.toml"))
+        );
     }
 
     #[test]
