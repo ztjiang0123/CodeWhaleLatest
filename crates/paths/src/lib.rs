@@ -139,22 +139,18 @@ pub fn validate_absolute_path(
     path: PathBuf,
 ) -> Result<PathBuf, PathOverrideError> {
     let original = path.clone();
-    let path = match path.to_str() {
-        Some("~") => user_home().ok_or_else(|| PathOverrideError {
+    // A single home resolver keeps both `~` branches reporting the same error.
+    let resolve_home = || {
+        user_home().ok_or_else(|| PathOverrideError {
             variable,
             path: original.clone(),
             kind: PathOverrideErrorKind::HomeUnavailable,
-        })?,
-        Some(value)
-            if value
-                .strip_prefix('~')
-                .is_some_and(|suffix| suffix.starts_with('/') || suffix.starts_with('\\')) =>
-        {
-            let mut home = user_home().ok_or_else(|| PathOverrideError {
-                variable,
-                path: original.clone(),
-                kind: PathOverrideErrorKind::HomeUnavailable,
-            })?;
+        })
+    };
+    let path = match path.to_str() {
+        Some("~") => resolve_home()?,
+        Some(value) if is_tilde_prefixed(value) => {
+            let mut home = resolve_home()?;
             let suffix = value[1..].trim_start_matches(['/', '\\']);
             if !suffix.is_empty() {
                 home.push(suffix);
@@ -173,6 +169,13 @@ pub fn validate_absolute_path(
             kind: PathOverrideErrorKind::Relative,
         })
     }
+}
+
+/// Whether `value` begins with `~` immediately followed by a path separator.
+fn is_tilde_prefixed(value: &str) -> bool {
+    value
+        .strip_prefix('~')
+        .is_some_and(|suffix| suffix.starts_with('/') || suffix.starts_with('\\'))
 }
 
 /// Resolve the ambient legacy DeepSeek home used for compatibility reads.
@@ -239,6 +242,26 @@ mod tests {
             validate_absolute_path("CODEWHALE_CONFIG_PATH", path.clone()),
             Ok(path)
         );
+    }
+
+    #[test]
+    fn tilde_prefix_detection_requires_a_separator() {
+        assert!(is_tilde_prefixed("~/config"));
+        assert!(is_tilde_prefixed(r"~\config"));
+        assert!(!is_tilde_prefixed("~"));
+        assert!(!is_tilde_prefixed("~user/config"));
+        assert!(!is_tilde_prefixed("/tmp/~/config"));
+        assert!(!is_tilde_prefixed(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tilde_slash_paths_expand_against_the_user_home() {
+        let home = user_home().expect("user home must resolve for this test");
+        let expanded =
+            validate_absolute_path("CODEWHALE_CONFIG_PATH", PathBuf::from("~/config.toml"))
+                .expect("tilde-slash path must expand to an absolute path");
+        assert_eq!(expanded, home.join("config.toml"));
     }
 
     #[cfg(unix)]
